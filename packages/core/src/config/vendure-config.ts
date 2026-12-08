@@ -655,6 +655,17 @@ export interface AuthOptions {
     disableLastLoginUpdate?: boolean;
 }
 
+/** Customer behavior that can be configured per deployment. */
+export interface CustomerOptions {
+    /**
+     * Shared groups are visible in every channel. Channel-owned groups are visible only
+     * in their owning channel. Assign existing groups an owner before enabling channel scope.
+     *
+     * @default 'shared'
+     */
+    customerGroupScope?: 'shared' | 'channel';
+}
+
 /**
  * @docsCategory orders
  * @docsPage OrderOptions
@@ -1479,6 +1490,7 @@ export interface VendureConfig {
      * Configuration settings governing how orders are handled.
      */
     orderOptions?: OrderOptions;
+    customerOptions?: CustomerOptions;
     /**
      * @description
      * Configures available payment processing methods.
@@ -1554,6 +1566,7 @@ export interface RuntimeVendureConfig extends Required<VendureConfig> {
     jobQueueOptions: Required<JobQueueOptions>;
     schedulerOptions: Required<Omit<SchedulerOptions, 'timezone'>> & SchedulerOptions;
     orderOptions: Required<OrderOptions>;
+    customerOptions: Required<CustomerOptions>;
     promotionOptions: Required<PromotionOptions>;
     shippingOptions: Required<ShippingOptions>;
     taxOptions: Required<TaxOptions>;

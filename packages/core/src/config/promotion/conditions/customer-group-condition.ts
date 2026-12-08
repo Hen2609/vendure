@@ -13,6 +13,7 @@ let cacheService: import('../../../cache/cache.service').CacheService;
 let subscription: Subscription | undefined;
 
 let groupIdCache: Cache;
+let channelScoped: boolean;
 
 export const customerGroup = new PromotionCondition({
     code: 'customer_group',
@@ -29,6 +30,8 @@ export const customerGroup = new PromotionCondition({
         const { CustomerService } = await import('../../../service/services/customer.service.js');
         const { CacheService } = await import('../../../cache/cache.service.js');
         customerService = injector.get(CustomerService);
+        const { ConfigService } = await import('../../config.service.js');
+        channelScoped = injector.get(ConfigService).customerOptions.customerGroupScope === 'channel';
         cacheService = injector.get(CacheService);
         groupIdCache = cacheService.createCache({
             getKey: id => `PromotionCondition:customer_group:${id}`,
@@ -51,6 +54,10 @@ export const customerGroup = new PromotionCondition({
             return false;
         }
         const customerId = order.customer.id;
+        if (channelScoped) {
+            const groups = await customerService.getCustomerGroups(ctx, customerId);
+            return groups.some(group => idsAreEqual(group.id, args.customerGroupId));
+        }
         const groupIds = await groupIdCache.get(customerId, async () => {
             const groups = await customerService.getCustomerGroups(ctx, customerId);
             return groups.map(g => g.id);

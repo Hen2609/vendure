@@ -177,6 +177,7 @@ export const defaultConfig: RuntimeVendureConfig = {
         process: [defaultFulfillmentProcess],
         fulfillmentHandlers: [manualFulfillmentHandler],
     },
+    customerOptions: { customerGroupScope: 'shared' },
     orderOptions: {
         orderItemsLimit: 999,
         orderLineItemsLimit: 999,

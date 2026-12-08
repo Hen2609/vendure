@@ -1,10 +1,12 @@
-import { DeepPartial } from '@vendure/common/lib/shared-types';
-import { Column, Entity, ManyToMany, OneToMany } from 'typeorm';
+import { DeepPartial, ID } from '@vendure/common/lib/shared-types';
+import { Column, Entity, Index, ManyToMany, ManyToOne, OneToMany } from 'typeorm';
 
 import { HasCustomFields } from '../../config/custom-field/custom-field-types';
 import { VendureEntity } from '../base/base.entity';
+import { Channel } from '../channel/channel.entity';
 import { CustomCustomerGroupFields } from '../custom-entity-fields';
 import { Customer } from '../customer/customer.entity';
+import { EntityId } from '../entity-id.decorator';
 import { TaxRate } from '../tax-rate/tax-rate.entity';
 
 /**
@@ -21,6 +23,13 @@ export class CustomerGroup extends VendureEntity implements HasCustomFields {
     }
 
     @Column() name: string;
+
+    @Index()
+    @ManyToOne(() => Channel, { nullable: true })
+    ownerChannel?: Channel;
+
+    @EntityId({ nullable: true })
+    ownerChannelId?: ID | null;
 
     // Declared explicitly: TypeORM 1.1.1+ defaults an undeclared inverse junction FK rule to CASCADE (#5594).
     @ManyToMany(type => Customer, customer => customer.groups, {

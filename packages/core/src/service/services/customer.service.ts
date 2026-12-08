@@ -192,10 +192,16 @@ export class CustomerService {
             },
         );
         if (customerWithGroups) {
-            return customerWithGroups.groups;
+            return this.filterCustomerGroups(ctx, customerWithGroups.groups);
         } else {
             return [];
         }
+    }
+
+    filterCustomerGroups(ctx: RequestContext, groups: CustomerGroup[]): CustomerGroup[] {
+        return this.configService.customerOptions.customerGroupScope === 'channel'
+            ? groups.filter(group => idsAreEqual(group.ownerChannelId, ctx.channelId))
+            : groups;
     }
 
     /**

@@ -1,6 +1,12 @@
-import { DeletionResult, HistoryEntryType } from '@vendure/common/lib/generated-types';
+import {
+    CurrencyCode,
+    DeletionResult,
+    HistoryEntryType,
+    LanguageCode,
+} from '@vendure/common/lib/generated-types';
 import { pick } from '@vendure/common/lib/pick';
-import { createTestEnvironment } from '@vendure/testing';
+import { mergeConfig } from '@vendure/core';
+import { createTestEnvironment, E2E_DEFAULT_CHANNEL_TOKEN } from '@vendure/testing';
 import path from 'path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -10,7 +16,10 @@ import { TEST_SETUP_TIMEOUT_MS, testConfig } from '../../../e2e-common/test-conf
 import { ResultOf } from './graphql/graphql-admin';
 import {
     addCustomersToGroupDocument,
+    createChannelDocument,
+    createCustomerDocument,
     createCustomerGroupDocument,
+    createPromotionDocument,
     deleteCustomerDocument,
     deleteCustomerGroupDocument,
     getCustomerGroupDocument,
@@ -255,5 +264,111 @@ describe('CustomerGroup resolver', () => {
         });
 
         expect(customerGroup?.customers.items).toEqual([]);
+    });
+});
+
+describe('Channel-scoped customer groups', () => {
+    const channelToken = 'customer-groups-second-channel';
+    const { server, adminClient } = createTestEnvironment(
+        mergeConfig(testConfig(), { customerOptions: { customerGroupScope: 'channel' } }),
+    );
+
+    beforeAll(async () => {
+        await server.init({ initialData, customerCount: 1 });
+        await adminClient.asSuperAdmin();
+        await adminClient.query(createChannelDocument, {
+            input: {
+                code: channelToken,
+                token: channelToken,
+                defaultLanguageCode: LanguageCode.en,
+                currencyCode: CurrencyCode.GBP,
+                pricesIncludeTax: true,
+                defaultShippingZoneId: 'T_1',
+                defaultTaxZoneId: 'T_1',
+            },
+        });
+    }, TEST_SETUP_TIMEOUT_MS);
+
+    afterAll(async () => {
+        await server.destroy();
+    });
+
+    it('isolates group records and group history for a customer shared by two channels', async () => {
+        const { customers } = await adminClient.query(getCustomerListDocument);
+        const customer = customers.items[0];
+        const { createCustomerGroup: firstGroup } = await adminClient.query(createCustomerGroupDocument, {
+            input: { name: 'VIP', customerIds: [customer.id] },
+        });
+
+        adminClient.setChannelToken(channelToken);
+        await adminClient.query(createCustomerDocument, {
+            input: {
+                firstName: customer.firstName,
+                lastName: customer.lastName,
+                emailAddress: customer.emailAddress,
+            },
+        });
+        const { createCustomerGroup: secondGroup } = await adminClient.query(createCustomerGroupDocument, {
+            input: { name: 'VIP' },
+        });
+        expect(secondGroup.id).not.toBe(firstGroup.id);
+
+        const { customerGroups } = await adminClient.query(getCustomerGroupsDocument, { options: {} });
+        expect(customerGroups.items.map(group => group.id)).toEqual([secondGroup.id]);
+        const { customerGroup } = await adminClient.query(getCustomerGroupDocument, {
+            id: firstGroup.id,
+            options: {},
+        });
+        expect(customerGroup).toBeNull();
+        const { customer: fromSecondChannel } = await adminClient.query(getCustomerWithGroupsDocument, {
+            id: customer.id,
+        });
+        expect(fromSecondChannel?.groups).toEqual([]);
+        const { customer: secondChannelHistory } = await adminClient.query(getCustomerHistoryDocument, {
+            id: customer.id,
+        });
+        expect(secondChannelHistory?.history.items.map(entry => entry.type)).not.toContain(
+            HistoryEntryType.CUSTOMER_ADDED_TO_GROUP,
+        );
+        await expect(
+            adminClient.query(updateCustomerGroupDocument, {
+                input: { id: firstGroup.id, name: 'Other tenant' },
+            }),
+        ).rejects.toThrow();
+        await expect(adminClient.query(deleteCustomerGroupDocument, { id: firstGroup.id })).rejects.toThrow();
+        await expect(
+            adminClient.query(addCustomersToGroupDocument, {
+                groupId: firstGroup.id,
+                customerIds: [customer.id],
+            }),
+        ).rejects.toThrow();
+
+        const promotionInput = {
+            enabled: true,
+            translations: [{ languageCode: LanguageCode.en, name: 'VIP discount', description: '' }],
+            conditions: [
+                {
+                    code: 'customer_group',
+                    arguments: [{ name: 'customerGroupId', value: firstGroup.id }],
+                },
+            ],
+            actions: [
+                {
+                    code: 'order_percentage_discount',
+                    arguments: [{ name: 'discount', value: '10' }],
+                },
+            ],
+        };
+        await expect(adminClient.query(createPromotionDocument, { input: promotionInput })).rejects.toThrow();
+
+        adminClient.setChannelToken(E2E_DEFAULT_CHANNEL_TOKEN);
+        const { customer: fromFirstChannel } = await adminClient.query(getCustomerWithGroupsDocument, {
+            id: customer.id,
+        });
+        expect(fromFirstChannel?.groups.map(group => group.id)).toEqual([firstGroup.id]);
+        const { createPromotion } = await adminClient.query(createPromotionDocument, {
+            input: promotionInput,
+        });
+        expect(createPromotion).toMatchObject({ name: 'VIP discount' });
     });
 });

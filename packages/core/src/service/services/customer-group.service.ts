@@ -14,9 +14,10 @@ import { ID, PaginatedList } from '@vendure/common/lib/shared-types';
 
 import { RequestContext } from '../../api/common/request-context';
 import { RelationPaths } from '../../api/decorators/relations.decorator';
-import { UserInputError } from '../../common/error/errors';
+import { EntityNotFoundError, UserInputError } from '../../common/error/errors';
 import { Instrument } from '../../common/instrument-decorator';
 import { assertFound, idsAreEqual } from '../../common/utils';
+import { ConfigService } from '../../config/config.service';
 import { findOptionsArrayToObject } from '../../connection/find-options-array-to-object';
 import { TransactionalConnection } from '../../connection/transactional-connection';
 import { CustomerGroup } from '../../entity/customer-group/customer-group.entity';
@@ -45,7 +46,12 @@ export class CustomerGroupService {
         private historyService: HistoryService,
         private eventBus: EventBus,
         private customFieldRelationService: CustomFieldRelationService,
+        private configService: ConfigService,
     ) {}
+
+    private get channelScoped(): boolean {
+        return this.configService.customerOptions.customerGroupScope === 'channel';
+    }
 
     findAll(
         ctx: RequestContext,
@@ -53,7 +59,11 @@ export class CustomerGroupService {
         relations: RelationPaths<CustomerGroup> = [],
     ): Promise<PaginatedList<CustomerGroup>> {
         return this.listQueryBuilder
-            .build(CustomerGroup, options, { ctx, relations })
+            .build(CustomerGroup, options, {
+                ctx,
+                relations,
+                where: this.channelScoped ? { ownerChannelId: ctx.channelId } : undefined,
+            })
             .getManyAndCount()
             .then(([items, totalItems]) => ({ items, totalItems }));
     }
@@ -66,7 +76,10 @@ export class CustomerGroupService {
         return this.connection
             .getRepository(ctx, CustomerGroup)
             .findOne({
-                where: { id: customerGroupId },
+                where: {
+                    id: customerGroupId,
+                    ...(this.channelScoped ? { ownerChannelId: ctx.channelId } : {}),
+                },
                 relations: findOptionsArrayToObject<CustomerGroup>(relations ?? []),
             })
             .then(result => result ?? undefined);
@@ -81,19 +94,24 @@ export class CustomerGroupService {
         customerGroupId: ID,
         options?: CustomerListOptions,
     ): Promise<PaginatedList<Customer>> {
-        return this.listQueryBuilder
+        const query = this.listQueryBuilder
             .build(Customer, options, { ctx })
             .leftJoin('customer.groups', 'group')
             .leftJoin('customer.channels', 'channel')
             .andWhere('group.id = :groupId', { groupId: customerGroupId })
             .andWhere('customer.deletedAt IS NULL', { groupId: customerGroupId })
-            .andWhere('channel.id =:channelId', { channelId: ctx.channelId })
-            .getManyAndCount()
-            .then(([items, totalItems]) => ({ items, totalItems }));
+            .andWhere('channel.id =:channelId', { channelId: ctx.channelId });
+        if (this.channelScoped) {
+            query.andWhere('group.ownerChannelId = :channelId', { channelId: ctx.channelId });
+        }
+        return query.getManyAndCount().then(([items, totalItems]) => ({ items, totalItems }));
     }
 
     async create(ctx: RequestContext, input: CreateCustomerGroupInput): Promise<CustomerGroup> {
-        const customerGroup = new CustomerGroup(input);
+        const customerGroup = new CustomerGroup({
+            ...input,
+            ownerChannelId: this.channelScoped ? ctx.channelId : undefined,
+        });
 
         const newCustomerGroup = await this.connection.getRepository(ctx, CustomerGroup).save(customerGroup);
         if (input.customerIds) {
@@ -118,7 +136,7 @@ export class CustomerGroupService {
     }
 
     async update(ctx: RequestContext, input: UpdateCustomerGroupInput): Promise<CustomerGroup> {
-        const customerGroup = await this.connection.getEntityOrThrow(ctx, CustomerGroup, input.id);
+        const customerGroup = await this.findOneOrThrow(ctx, input.id);
         const updatedCustomerGroup = patchEntity(customerGroup, input);
         await this.connection.getRepository(ctx, CustomerGroup).save(updatedCustomerGroup, { reload: false });
         await this.customFieldRelationService.updateRelations(
@@ -132,7 +150,7 @@ export class CustomerGroupService {
     }
 
     async delete(ctx: RequestContext, id: ID): Promise<DeletionResponse> {
-        const group = await this.connection.getEntityOrThrow(ctx, CustomerGroup, id);
+        const group = await this.findOneOrThrow(ctx, id);
         try {
             const deletedGroup = new CustomerGroup(group);
             await this.connection.getRepository(ctx, CustomerGroup).remove(group);
@@ -153,7 +171,7 @@ export class CustomerGroupService {
         input: MutationAddCustomersToGroupArgs,
     ): Promise<CustomerGroup> {
         const customers = await this.getCustomersFromIds(ctx, input.customerIds);
-        const group = await this.connection.getEntityOrThrow(ctx, CustomerGroup, input.customerGroupId);
+        const group = await this.findOneOrThrow(ctx, input.customerGroupId);
         for (const customer of customers) {
             if (!customer.groups.map(g => g.id).includes(input.customerGroupId)) {
                 customer.groups.push(group);
@@ -179,7 +197,7 @@ export class CustomerGroupService {
         input: MutationRemoveCustomersFromGroupArgs,
     ): Promise<CustomerGroup> {
         const customers = await this.getCustomersFromIds(ctx, input.customerIds);
-        const group = await this.connection.getEntityOrThrow(ctx, CustomerGroup, input.customerGroupId);
+        const group = await this.findOneOrThrow(ctx, input.customerGroupId);
         for (const customer of customers) {
             if (!customer.groups.map(g => g.id).includes(input.customerGroupId)) {
                 throw new UserInputError('error.customer-does-not-belong-to-customer-group');
@@ -197,6 +215,14 @@ export class CustomerGroupService {
         await this.connection.getRepository(ctx, Customer).save(customers, { reload: false });
         await this.eventBus.publish(new CustomerGroupChangeEvent(ctx, customers, group, 'removed'));
         return assertFound(this.findOne(ctx, group.id));
+    }
+
+    async findOneOrThrow(ctx: RequestContext, id: ID): Promise<CustomerGroup> {
+        const group = await this.findOne(ctx, id);
+        if (!group) {
+            throw new EntityNotFoundError('CustomerGroup', id);
+        }
+        return group;
     }
 
     private getCustomersFromIds(ctx: RequestContext, ids: ID[]): Promise<Customer[]> | Customer[] {

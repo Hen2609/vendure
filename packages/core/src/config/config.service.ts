@@ -11,6 +11,7 @@ import {
     ApiOptions,
     AssetOptions,
     CatalogOptions,
+    CustomerOptions,
     EntityOptions,
     ImportExportOptions,
     JobQueueOptions,
@@ -79,6 +80,10 @@ export class ConfigService implements VendureConfig {
 
     get shippingOptions(): Required<ShippingOptions> {
         return this.activeConfig.shippingOptions;
+    }
+
+    get customerOptions(): Required<CustomerOptions> {
+        return this.activeConfig.customerOptions;
     }
 
     get orderOptions(): Required<OrderOptions> {

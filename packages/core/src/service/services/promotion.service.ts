@@ -49,6 +49,7 @@ import { TranslatableSaver } from '../helpers/translatable-saver/translatable-sa
 import { TranslatorService } from '../helpers/translator/translator.service';
 
 import { ChannelService } from './channel.service';
+import { CustomerGroupService } from './customer-group.service';
 import { RoleService } from './role.service';
 
 /**
@@ -74,6 +75,7 @@ export class PromotionService {
         private translatableSaver: TranslatableSaver,
         private translator: TranslatorService,
         private roleService: RoleService,
+        private customerGroupService: CustomerGroupService,
     ) {
         this.availableConditions = this.configService.promotionOptions.promotionConditions || [];
         this.availableActions = this.configService.promotionOptions.promotionActions || [];
@@ -130,6 +132,7 @@ export class PromotionService {
             this.configArgService.parseInput('PromotionCondition', c),
         );
         const actions = input.actions.map(a => this.configArgService.parseInput('PromotionAction', a));
+        await this.validateCustomerGroupConditions(ctx, conditions);
         this.validateRequiredConditions(conditions, actions);
         if (conditions.length === 0 && !input.couponCode) {
             return new MissingConditionsError();
@@ -182,6 +185,9 @@ export class PromotionService {
             ? this.configArgService.parseInputList('PromotionAction', input.actions, promotion.actions)
             : promotion.actions;
         // Skipped when neither is sent, so a promotion stored without a required condition can still be disabled
+        if (input.conditions) {
+            await this.validateCustomerGroupConditions(ctx, conditions);
+        }
         if (input.conditions || input.actions) {
             this.validateRequiredConditions(conditions, actions);
         }
@@ -236,6 +242,18 @@ export class PromotionService {
             ctx.channelId,
             {},
         );
+        if (
+            this.configService.customerOptions.customerGroupScope === 'channel' &&
+            !idsAreEqual(ctx.channelId, input.channelId)
+        ) {
+            if (
+                promotions.some(promotion =>
+                    promotion.conditions.some(condition => condition.code === 'customer_group'),
+                )
+            ) {
+                throw new UserInputError('Cannot assign a customer-group promotion to another channel');
+            }
+        }
         for (const promotion of promotions) {
             await this.channelService.assignToChannels(ctx, Promotion, promotion.id, [input.channelId]);
         }
@@ -550,6 +568,20 @@ export class PromotionService {
             ? input.actions.map(c => this.configArgService.getByCode('PromotionAction', c.code))
             : [];
         return [...conditions, ...actions].reduce((score, op) => score + op.priorityValue, 0);
+    }
+
+    private async validateCustomerGroupConditions(ctx: RequestContext, conditions: ConfigurableOperation[]) {
+        if (this.configService.customerOptions.customerGroupScope !== 'channel') {
+            return;
+        }
+        for (const condition of conditions) {
+            if (condition.code === 'customer_group') {
+                const groupId = condition.args.find(arg => arg.name === 'customerGroupId')?.value;
+                if (groupId != null) {
+                    await this.customerGroupService.findOneOrThrow(ctx, groupId);
+                }
+            }
+        }
     }
 
     private validateRequiredConditions(

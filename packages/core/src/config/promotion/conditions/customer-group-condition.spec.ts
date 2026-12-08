@@ -3,8 +3,8 @@ import { ID } from '@vendure/common/lib/shared-types';
 import { of } from 'rxjs';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { Customer } from '../../../entity/customer/customer.entity';
 import { CustomerGroup } from '../../../entity/customer-group/customer-group.entity';
+import { Customer } from '../../../entity/customer/customer.entity';
 import { Order } from '../../../entity/order/order.entity';
 import { createRequestContext } from '../../../testing/order-test-utils';
 
@@ -35,8 +35,8 @@ const mockCustomerService = {
 const mockCacheService = {
     createCache: () => ({
         get: async (_id: unknown, fallback: () => Promise<unknown>) => fallback(),
-        delete: async () => {},
-        invalidateTags: async () => {},
+        delete: vi.fn().mockResolvedValue(undefined),
+        invalidateTags: vi.fn().mockResolvedValue(undefined),
     }),
 } as any;
 
@@ -50,6 +50,7 @@ const mockInjector = {
         if (name === 'CustomerService') return mockCustomerService;
         if (name === 'CacheService') return mockCacheService;
         if (name === 'EventBus') return mockEventBus;
+        if (name === 'ConfigService') return { customerOptions: { customerGroupScope: 'shared' } };
     },
 };
 

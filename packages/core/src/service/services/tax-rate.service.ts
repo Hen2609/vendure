@@ -18,7 +18,6 @@ import { assertFound } from '../../common/utils';
 import { ConfigService } from '../../config/config.service';
 import { findOptionsArrayToObject } from '../../connection/find-options-array-to-object';
 import { TransactionalConnection } from '../../connection/transactional-connection';
-import { CustomerGroup } from '../../entity/customer-group/customer-group.entity';
 import { TaxCategory } from '../../entity/tax-category/tax-category.entity';
 import { TaxRate } from '../../entity/tax-rate/tax-rate.entity';
 import { Zone } from '../../entity/zone/zone.entity';
@@ -28,6 +27,8 @@ import { TaxRateModificationEvent } from '../../event-bus/events/tax-rate-modifi
 import { CustomFieldRelationService } from '../helpers/custom-field-relation/custom-field-relation.service';
 import { ListQueryBuilder } from '../helpers/list-query-builder/list-query-builder';
 import { patchEntity } from '../helpers/utils/patch-entity';
+
+import { CustomerGroupService } from './customer-group.service';
 
 /**
  * @description
@@ -52,6 +53,7 @@ export class TaxRateService {
         private listQueryBuilder: ListQueryBuilder,
         private configService: ConfigService,
         private customFieldRelationService: CustomFieldRelationService,
+        private customerGroupService: CustomerGroupService,
     ) {}
 
     /**
@@ -119,9 +121,8 @@ export class TaxRateService {
         taxRate.category = await this.connection.getEntityOrThrow(ctx, TaxCategory, input.categoryId);
         taxRate.zone = await this.connection.getEntityOrThrow(ctx, Zone, input.zoneId);
         if (input.customerGroupId) {
-            taxRate.customerGroup = await this.connection.getEntityOrThrow(
+            taxRate.customerGroup = await this.customerGroupService.findOneOrThrow(
                 ctx,
-                CustomerGroup,
                 input.customerGroupId,
             );
         }
@@ -150,9 +151,8 @@ export class TaxRateService {
             updatedTaxRate.zone = await this.connection.getEntityOrThrow(ctx, Zone, input.zoneId);
         }
         if (input.customerGroupId) {
-            updatedTaxRate.customerGroup = await this.connection.getEntityOrThrow(
+            updatedTaxRate.customerGroup = await this.customerGroupService.findOneOrThrow(
                 ctx,
-                CustomerGroup,
                 input.customerGroupId,
             );
         }

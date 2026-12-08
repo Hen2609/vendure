@@ -70,7 +70,7 @@ export class CustomerAdminEntityResolver {
     @ResolveField()
     groups(@Ctx() ctx: RequestContext, @Parent() customer: Customer) {
         if (customer.groups) {
-            return customer.groups;
+            return this.customerService.filterCustomerGroups(ctx, customer.groups);
         }
         return this.customerService.getCustomerGroups(ctx, customer.id);
     }

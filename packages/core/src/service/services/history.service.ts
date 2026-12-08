@@ -13,6 +13,7 @@ import { ID, PaginatedList, Type } from '@vendure/common/lib/shared-types';
 import { RequestContext } from '../../api/common/request-context';
 import { EntityNotFoundError } from '../../common/error/errors';
 import { Instrument } from '../../common/instrument-decorator';
+import { ConfigService } from '../../config/config.service';
 import { TransactionalConnection } from '../../connection/transactional-connection';
 import { Administrator } from '../../entity/administrator/administrator.entity';
 import { Customer } from '../../entity/customer/customer.entity';
@@ -261,6 +262,7 @@ export class HistoryService {
         private administratorService: AdministratorService,
         private listQueryBuilder: ListQueryBuilder,
         private eventBus: EventBus,
+        private configService: ConfigService,
     ) {}
 
     async getHistoryForOrder(
@@ -309,20 +311,34 @@ export class HistoryService {
         publicOnly: boolean,
         options?: HistoryEntryListOptions,
     ): Promise<PaginatedList<CustomerHistoryEntry>> {
-        return this.listQueryBuilder
-            .build(HistoryEntry as any as Type<CustomerHistoryEntry>, options, {
+        const query = this.listQueryBuilder.build(
+            HistoryEntry as any as Type<CustomerHistoryEntry>,
+            options,
+            {
                 where: {
                     customer: { id: customerId } as any,
                     ...(publicOnly ? { isPublic: true } : {}),
                 },
                 relations: ['administrator'],
                 ctx,
-            })
-            .getManyAndCount()
-            .then(([items, totalItems]) => ({
-                items,
-                totalItems,
-            }));
+            },
+        );
+        if (this.configService.customerOptions.customerGroupScope === 'channel') {
+            query.andWhere(
+                `(${query.alias}.type NOT IN (:...groupHistoryTypes) OR ${query.alias}.groupHistoryChannelId = :groupHistoryChannelId)`,
+                {
+                    groupHistoryTypes: [
+                        HistoryEntryType.CUSTOMER_ADDED_TO_GROUP,
+                        HistoryEntryType.CUSTOMER_REMOVED_FROM_GROUP,
+                    ],
+                    groupHistoryChannelId: ctx.channelId,
+                },
+            );
+        }
+        return query.getManyAndCount().then(([items, totalItems]) => ({
+            items,
+            totalItems,
+        }));
     }
 
     async createHistoryEntryForCustomer<T extends keyof CustomerHistoryEntryData>(
@@ -338,6 +354,12 @@ export class HistoryService {
             data: data as any,
             customer: { id: customerId },
             administrator,
+            groupHistoryChannelId:
+                this.configService.customerOptions.customerGroupScope === 'channel' &&
+                (type === HistoryEntryType.CUSTOMER_ADDED_TO_GROUP ||
+                    type === HistoryEntryType.CUSTOMER_REMOVED_FROM_GROUP)
+                    ? ctx.channelId
+                    : undefined,
         });
         const history = await this.connection.getRepository(ctx, CustomerHistoryEntry).save(entry);
         await this.eventBus.publish(

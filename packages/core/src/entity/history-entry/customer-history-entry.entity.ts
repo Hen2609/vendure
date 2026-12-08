@@ -1,7 +1,8 @@
-import { DeepPartial } from '@vendure/common/lib/shared-types';
+import { DeepPartial, ID } from '@vendure/common/lib/shared-types';
 import { ChildEntity, Index, ManyToOne } from 'typeorm';
 
 import { Customer } from '../customer/customer.entity';
+import { EntityId } from '../entity-id.decorator';
 
 import { HistoryEntry } from './history-entry.entity';
 
@@ -20,4 +21,7 @@ export class CustomerHistoryEntry extends HistoryEntry {
     @Index()
     @ManyToOne(type => Customer, { onDelete: 'CASCADE' })
     customer: Customer;
+
+    @EntityId({ nullable: true })
+    groupHistoryChannelId?: ID;
 }
